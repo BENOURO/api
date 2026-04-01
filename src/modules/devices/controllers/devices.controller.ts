@@ -1,0 +1,56 @@
+import {
+  Body,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Req,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { CreateDeviceDto } from '../dto/create-device.dto';
+import { UpdateDeviceDto } from '../dto/update-device.dto';
+import { DevicesService } from '../services/devices.service';
+
+type AuthedRequest = Request & { user?: { id?: string } };
+
+@UseGuards(JwtAuthGuard)
+@Controller('devices')
+export class DevicesController {
+  constructor(private readonly devicesService: DevicesService) {}
+
+  private getUserId(req: AuthedRequest): string {
+    const userId = req.user?.id;
+    if (!userId) throw new UnauthorizedException();
+    return userId;
+  }
+
+  @Get()
+  async list(@Req() req: AuthedRequest) {
+    const userId = this.getUserId(req);
+    return this.devicesService.listForUser(userId);
+  }
+
+  @Post()
+  async create(@Req() req: AuthedRequest, @Body() dto: CreateDeviceDto) {
+    const userId = this.getUserId(req);
+    return this.devicesService.createForUser(userId, dto);
+  }
+
+  @Patch(':id')
+  async update(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Body() dto: UpdateDeviceDto,
+  ) {
+    const userId = this.getUserId(req);
+
+    const updated = await this.devicesService.updateForUser(userId, id, dto);
+    if (!updated) throw new NotFoundException();
+    return updated;
+  }
+}
