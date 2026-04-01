@@ -1,0 +1,32 @@
+import { Body, Controller, Get, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
+import type { Request } from 'express';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { CreateRoomDto } from '../dto/create-room.dto';
+import { RoomsService } from '../services/rooms.service';
+
+type AuthedRequest = Request & { user?: { id?: string } };
+
+@UseGuards(JwtAuthGuard)
+@Controller('rooms')
+export class RoomsController {
+  constructor(private readonly roomsService: RoomsService) {}
+
+  private getUserId(req: AuthedRequest): string {
+    const userId = req.user?.id;
+    if (!userId) throw new UnauthorizedException();
+    return userId;
+  }
+
+  @Get()
+  async list(@Req() req: AuthedRequest) {
+    const userId = this.getUserId(req);
+    return this.roomsService.listForUser(userId);
+  }
+
+  @Post()
+  async create(@Req() req: AuthedRequest, @Body() dto: CreateRoomDto) {
+    const userId = this.getUserId(req);
+    const room = await this.roomsService.createForUser(userId, dto.name);
+    return room;
+  }
+}
