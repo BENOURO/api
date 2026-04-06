@@ -16,7 +16,7 @@ import { CreateDeviceDto } from '../dto/create-device.dto';
 import { UpdateDeviceDto } from '../dto/update-device.dto';
 import { DevicesService } from '../services/devices.service';
 
-type AuthedRequest = Request & { user?: { id?: string } };
+type AuthedRequest = Request & { user?: { id?: string; firstName?: string; lastName?: string } };
 
 @UseGuards(JwtAuthGuard)
 @Controller('devices')
@@ -38,7 +38,8 @@ export class DevicesController {
   @Post()
   async create(@Req() req: AuthedRequest, @Body() dto: CreateDeviceDto) {
     const userId = this.getUserId(req);
-    return this.devicesService.createForUser(userId, dto);
+    const actorName = req.user?.firstName && req.user?.lastName ? `${req.user.firstName} ${req.user.lastName}` : undefined;
+    return this.devicesService.createForUser(userId, dto, actorName);
   }
 
   @Patch(':id')
@@ -48,8 +49,9 @@ export class DevicesController {
     @Body() dto: UpdateDeviceDto,
   ) {
     const userId = this.getUserId(req);
+    const actorName = req.user?.firstName && req.user?.lastName ? `${req.user.firstName} ${req.user.lastName}` : undefined;
 
-    const updated = await this.devicesService.updateForUser(userId, id, dto);
+    const updated = await this.devicesService.updateForUser(userId, id, dto, actorName);
     if (!updated) throw new NotFoundException();
     return updated;
   }

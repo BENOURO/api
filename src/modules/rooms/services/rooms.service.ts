@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Room, RoomDocument } from '../schemas/room.schema';
+import { HistoryService } from '../../history/services/history.service';
 
 export type RoomRecord = { key: string; label: string };
 
@@ -17,6 +18,7 @@ const DEFAULT_ROOMS: ReadonlyArray<RoomRecord> = [
 export class RoomsService {
   constructor(
     @InjectModel(Room.name) private readonly roomModel: Model<RoomDocument>,
+    private readonly historyService: HistoryService,
   ) {}
 
   async listForUser(userId: string): Promise<RoomRecord[]> {
@@ -29,12 +31,16 @@ export class RoomsService {
     return rooms.map((r) => ({ key: r.key, label: r.label }));
   }
 
-  async createForUser(userId: string, name: string): Promise<RoomRecord | null> {
+  async createForUser(userId: string, name: string, actorName?: string): Promise<RoomRecord | null> {
     const label = name.trim();
     if (!label) return null;
 
     const key = slugify(label);
     if (!key) return null;
+
+    const alreadyExists = await this.roomModel
+      .exists({ userId, key })
+      .exec();
 
     const created = await this.roomModel
       .findOneAndUpdate(
@@ -45,7 +51,24 @@ export class RoomsService {
       .lean()
       .exec();
 
-    return { key: created.key, label: created.label };
+    const record = { key: created.key, label: created.label };
+
+    if (!alreadyExists) {
+      try {
+        await this.historyService.createForUser(userId, {
+          category: 'system',
+          icon: 'gear',
+          title: "Ajout d'une pièce",
+          subtitle: `Pièce "${record.label}" ajoutée`,
+          actorName: actorName?.trim() || undefined,
+          locationLabel: record.label,
+        });
+      } catch {
+        // Ignore history errors.
+      }
+    }
+
+    return record;
   }
 
   private async ensureDefaults(userId: string): Promise<void> {

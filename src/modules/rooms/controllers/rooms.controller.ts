@@ -4,7 +4,7 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CreateRoomDto } from '../dto/create-room.dto';
 import { RoomsService } from '../services/rooms.service';
 
-type AuthedRequest = Request & { user?: { id?: string } };
+type AuthedRequest = Request & { user?: { id?: string; firstName?: string; lastName?: string } };
 
 @UseGuards(JwtAuthGuard)
 @Controller('rooms')
@@ -26,7 +26,8 @@ export class RoomsController {
   @Post()
   async create(@Req() req: AuthedRequest, @Body() dto: CreateRoomDto) {
     const userId = this.getUserId(req);
-    const room = await this.roomsService.createForUser(userId, dto.name);
+    const actorName = req.user?.firstName && req.user?.lastName ? `${req.user.firstName} ${req.user.lastName}` : undefined;
+    const room = await this.roomsService.createForUser(userId, dto.name, actorName);
     return room;
   }
 }

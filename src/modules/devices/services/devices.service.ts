@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Device, DeviceDocument, DeviceIcon, DeviceType } from '../schemas/device.schema';
+import { HistoryService } from '../../history/services/history.service';
 
 export type DeviceRecord = {
   id: string;
@@ -86,6 +87,7 @@ const DEFAULT_DEVICES: ReadonlyArray<Omit<NewDeviceInput, 'room'> & { room: stri
 export class DevicesService {
   constructor(
     @InjectModel(Device.name) private readonly deviceModel: Model<DeviceDocument>,
+    private readonly historyService: HistoryService,
   ) {}
 
   async listForUser(userId: string): Promise<DeviceRecord[]> {
@@ -100,7 +102,7 @@ export class DevicesService {
     return devices.map((d) => this.toRecord(d));
   }
 
-  async createForUser(userId: string, input: NewDeviceInput): Promise<DeviceRecord> {
+  async createForUser(userId: string, input: NewDeviceInput, actorName?: string): Promise<DeviceRecord> {
     const title = input.title.trim();
     const room = input.room.trim();
 
@@ -114,10 +116,39 @@ export class DevicesService {
     });
 
     const saved = await created.save();
-    return this.toRecord(saved.toObject());
+    const record = this.toRecord(saved.toObject());
+
+    // Log into history.
+    try {
+      await this.historyService.createForUser(userId, {
+        category: 'devices',
+        icon: 'bulb',
+        title: "Ajout d'un capteur",
+        subtitle: `${record.title} ajouté`,
+        actorName: actorName?.trim() || undefined,
+        locationLabel: toRoomLabel(record.room),
+        detail: record.value ? `Valeur: ${record.value}` : undefined,
+      });
+    } catch {
+      // Ignore history errors.
+    }
+
+    return record;
   }
 
-  async updateForUser(userId: string, id: string, patch: UpdateDeviceInput): Promise<DeviceRecord | null> {
+  async updateForUser(
+    userId: string,
+    id: string,
+    patch: UpdateDeviceInput,
+    actorName?: string,
+  ): Promise<DeviceRecord | null> {
+    const before = await this.deviceModel
+      .findOne({ _id: id, userId }, { title: 1, room: 1, type: 1, on: 1, value: 1 })
+      .lean()
+      .exec();
+
+    if (!before) return null;
+
     const update: Partial<Device> & { $set?: any } = {};
 
     if (typeof patch.title === 'string') {
@@ -134,14 +165,7 @@ export class DevicesService {
     }
 
     if (typeof patch.valueNumber === 'number') {
-      const existing = await this.deviceModel
-        .findOne({ _id: id, userId }, { type: 1 })
-        .lean()
-        .exec();
-
-      if (!existing) return null;
-
-      const computed = deriveComputedFields(existing.type as DeviceType, patch.valueNumber, undefined);
+      const computed = deriveComputedFields(before.type as DeviceType, patch.valueNumber, undefined);
       update.value = computed.value;
       update.icon = computed.icon;
     }
@@ -151,7 +175,49 @@ export class DevicesService {
       .lean()
       .exec();
 
-    return updated ? this.toRecord(updated) : null;
+    if (!updated) return null;
+
+    const record = this.toRecord(updated);
+
+    // Best-effort history logging (don't block the API on history issues).
+    try {
+      const actor = actorName?.trim() || undefined;
+      const locationLabel = toRoomLabel(String(updated.room ?? ''));
+
+      if (typeof patch.on === 'boolean') {
+        await this.historyService.createForUser(userId, {
+          category: 'devices',
+          icon: 'bulb',
+          title: patch.on ? "Activation de l'appareil" : "Désactivation de l'appareil",
+          subtitle: `${record.title} ${patch.on ? 'activé' : 'désactivé'}`,
+          actorName: actor,
+          locationLabel,
+          detail: record.value ? `Valeur: ${record.value}` : undefined,
+        });
+      } else if (typeof patch.valueNumber === 'number') {
+        await this.historyService.createForUser(userId, {
+          category: 'devices',
+          icon: 'bulb',
+          title: 'Réglage appareil',
+          subtitle: `${record.title} réglé à ${record.value}`,
+          actorName: actor,
+          locationLabel,
+        });
+      } else if (typeof patch.title === 'string') {
+        await this.historyService.createForUser(userId, {
+          category: 'devices',
+          icon: 'bulb',
+          title: "Modification de l'appareil",
+          subtitle: `${String(before.title ?? 'Appareil')} renommé en ${record.title}`,
+          actorName: actor,
+          locationLabel,
+        });
+      }
+    } catch {
+      // Ignore history errors.
+    }
+
+    return record;
   }
 
   private async ensureDefaults(userId: string): Promise<void> {
@@ -222,4 +288,17 @@ function deriveComputedFields(type: DeviceType, valueNumber: number, on?: boolea
     icon: iconForType(type),
     muted: typeof on === 'boolean' ? !on : false,
   };
+}
+
+function toRoomLabel(roomKey: string): string | undefined {
+  const key = (roomKey ?? '').trim();
+  if (!key) return undefined;
+  const map: Record<string, string> = {
+    living: 'Living room',
+    kitchen: 'Kitchen',
+    bedroom: 'Bedroom',
+    bathroom: 'Bathroom',
+    office: 'Office',
+  };
+  return map[key] ?? key;
 }
