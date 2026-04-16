@@ -9,6 +9,7 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { NotificationsService } from '../services/notifications.service';
@@ -18,7 +19,10 @@ type AuthedRequest = Request & { user?: { id?: string } };
 @UseGuards(JwtAuthGuard)
 @Controller('notifications')
 export class NotificationsController {
-  constructor(private readonly notificationsService: NotificationsService) {}
+  constructor(
+    private readonly notificationsService: NotificationsService,
+    private readonly configService: ConfigService,
+  ) {}
 
   private getUserId(req: AuthedRequest): string {
     const userId = req.user?.id;
@@ -44,5 +48,22 @@ export class NotificationsController {
     const updated = await this.notificationsService.markRead(userId, id);
     if (!updated) throw new NotFoundException();
     return updated;
+  }
+
+  /** Dev-only helper to trigger a real-time notification (for testing websocket + toast). */
+  @Post('dev/push')
+  async devPush(@Req() req: AuthedRequest) {
+    const isProd = this.configService.get('NODE_ENV') === 'production';
+    if (isProd) throw new NotFoundException();
+
+    const userId = this.getUserId(req);
+    return this.notificationsService.createForUser(userId, {
+      type: 'alerts',
+      tone: 'warning',
+      icon: 'bolt',
+      title: 'Test notification',
+      message: `Generated at ${new Date().toISOString()}`,
+      urgent: false,
+    });
   }
 }

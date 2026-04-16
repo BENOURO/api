@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import { NotificationsGateway } from '../gateways/notifications.gateway';
 import {
   Notification,
   NotificationDocument,
@@ -114,6 +115,7 @@ export class NotificationsService {
   constructor(
     @InjectModel(Notification.name)
     private readonly notificationModel: Model<NotificationDocument>,
+    private readonly notificationsGateway: NotificationsGateway,
   ) {}
 
   async listForUser(userId: string): Promise<NotificationRecord[]> {
@@ -137,7 +139,10 @@ export class NotificationsService {
       .exec();
 
     const updated = (res as any).modifiedCount ?? (res as any).nModified ?? 0;
-    return { updated: Number(updated) };
+    const payload = { updated: Number(updated) };
+
+    this.notificationsGateway.emitReadAll(userId, payload);
+    return payload;
   }
 
   async markRead(userId: string, id: string): Promise<NotificationRecord | null> {
@@ -150,7 +155,39 @@ export class NotificationsService {
       .lean()
       .exec();
 
-    return updated ? this.toRecord(updated) : null;
+    if (!updated) return null;
+
+    const record = this.toRecord(updated);
+    this.notificationsGateway.emitUpdated(userId, record);
+    return record;
+  }
+
+  async createForUser(
+    userId: string,
+    input: {
+      type: NotificationType;
+      tone: NotificationTone;
+      icon: NotificationIcon;
+      title: string;
+      message: string;
+      urgent?: boolean;
+    },
+  ): Promise<NotificationRecord> {
+    const created = await this.notificationModel.create({
+      userId,
+      type: input.type,
+      tone: input.tone,
+      icon: input.icon,
+      title: input.title.trim(),
+      message: input.message.trim(),
+      urgent: Boolean(input.urgent),
+      readAt: null,
+    });
+
+    const saved = await created.save();
+    const record = this.toRecord(saved.toObject());
+    this.notificationsGateway.emitNew(userId, record);
+    return record;
   }
 
   private async ensureDefaults(userId: string): Promise<void> {
