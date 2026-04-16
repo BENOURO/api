@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Device, DeviceDocument, DeviceIcon, DeviceType } from '../schemas/device.schema';
+import { DeviceReading, DeviceReadingDocument } from '../schemas/device-reading.schema';
 import { HistoryService } from '../../history/services/history.service';
 
 export type DeviceRecord = {
@@ -14,6 +15,21 @@ export type DeviceRecord = {
   icon: DeviceIcon;
   on: boolean;
   muted: boolean;
+};
+
+type TemperatureHumidityInput = {
+  title: string;
+  room: string;
+  temperatureC: number;
+  humidityPct: number;
+};
+
+type GasInput = {
+  title: string;
+  room: string;
+  gasValue: number;
+  gasDetected: boolean;
+  gasLevel: 'normal' | 'warning' | 'danger';
 };
 
 type NewDeviceInput = {
@@ -87,11 +103,47 @@ const DEFAULT_DEVICES: ReadonlyArray<Omit<NewDeviceInput, 'room'> & { room: stri
 export class DevicesService {
   constructor(
     @InjectModel(Device.name) private readonly deviceModel: Model<DeviceDocument>,
+    @InjectModel(DeviceReading.name) private readonly deviceReadingModel: Model<DeviceReadingDocument>,
     private readonly historyService: HistoryService,
   ) {}
 
-  async listForUser(userId: string): Promise<DeviceRecord[]> {
-    await this.ensureDefaults(userId);
+  async listTimelineForDevice(userId: string, deviceId: string, limit = 50) {
+    const safeLimit = Math.max(1, Math.min(200, Number(limit) || 50));
+    const items = await this.deviceReadingModel
+      .find({ userId, deviceId })
+      .sort({ createdAt: -1 })
+      .limit(safeLimit)
+      .lean()
+      .exec();
+
+    // Oldest -> newest for a natural timeline.
+    return items
+      .reverse()
+      .map((r) => ({
+        id: String(r._id ?? (r as any).id),
+        deviceId: String((r as any).deviceId ?? ''),
+        title: String((r as any).title ?? ''),
+        room: String((r as any).room ?? ''),
+        type: (r as any).type as DeviceType,
+        value: String((r as any).value ?? ''),
+        on: Boolean((r as any).on),
+        temperatureC: typeof (r as any).temperatureC === 'number' ? (r as any).temperatureC : undefined,
+        humidityPct: typeof (r as any).humidityPct === 'number' ? (r as any).humidityPct : undefined,
+        gasValue: typeof (r as any).gasValue === 'number' ? (r as any).gasValue : undefined,
+        gasDetected: typeof (r as any).gasDetected === 'boolean' ? (r as any).gasDetected : undefined,
+        gasLevel: typeof (r as any).gasLevel === 'string' ? (r as any).gasLevel : undefined,
+        createdAt: new Date((r as any).createdAt ?? Date.now()).toISOString(),
+      }));
+  }
+
+  async listForUser(
+    userId: string,
+    options: { seedDefaults?: boolean } = {},
+  ): Promise<DeviceRecord[]> {
+    const seedDefaults = options.seedDefaults ?? true;
+    if (seedDefaults) {
+      await this.ensureDefaults(userId);
+    }
 
     const devices = await this.deviceModel
       .find({ userId })
@@ -117,6 +169,21 @@ export class DevicesService {
 
     const saved = await created.save();
     const record = this.toRecord(saved.toObject());
+
+    // Best-effort timeline point.
+    try {
+      await this.deviceReadingModel.create({
+        userId,
+        deviceId: record.id,
+        title: record.title,
+        room: record.room,
+        type: record.type,
+        value: record.value,
+        on: record.on,
+      });
+    } catch {
+      // Ignore timeline errors.
+    }
 
     // Log into history.
     try {
@@ -179,6 +246,23 @@ export class DevicesService {
 
     const record = this.toRecord(updated);
 
+    // Write to timeline only for state/value changes.
+    try {
+      if (typeof patch.on === 'boolean' || typeof patch.valueNumber === 'number') {
+        await this.deviceReadingModel.create({
+          userId,
+          deviceId: record.id,
+          title: record.title,
+          room: record.room,
+          type: record.type,
+          value: record.value,
+          on: record.on,
+        });
+      }
+    } catch {
+      // Ignore timeline errors.
+    }
+
     // Best-effort history logging (don't block the API on history issues).
     try {
       const actor = actorName?.trim() || undefined;
@@ -218,6 +302,137 @@ export class DevicesService {
     }
 
     return record;
+  }
+
+  async upsertTemperatureHumidityForUser(userId: string, input: TemperatureHumidityInput): Promise<DeviceRecord> {
+    const title = input.title.trim();
+    const room = input.room.trim();
+
+    if (!title || !room) {
+      throw new BadRequestException('Invalid device input');
+    }
+
+    const temp = Number(input.temperatureC);
+    const hum = Number(input.humidityPct);
+    if (!Number.isFinite(temp) || !Number.isFinite(hum)) {
+      throw new BadRequestException('Invalid sensor readings');
+    }
+
+    const value = `Temp: ${temp.toFixed(1)}°C | Hum: ${hum.toFixed(1)}%`;
+
+    const updated = await this.deviceModel
+      .findOneAndUpdate(
+        { userId, title, room, type: 'temperatureHumidity' },
+        {
+          $setOnInsert: {
+            userId,
+            title,
+            room,
+            type: 'temperatureHumidity',
+            consumptionKwh: 0,
+          },
+          $set: {
+            value,
+            icon: 'thermo',
+            on: true,
+            muted: false,
+          },
+        },
+        { new: true, upsert: true },
+      )
+      .lean()
+      .exec();
+
+    const record = this.toRecord(updated);
+
+    // Best-effort timeline point for every ingest.
+    try {
+      await this.deviceReadingModel.create({
+        userId,
+        deviceId: record.id,
+        title: record.title,
+        room: record.room,
+        type: record.type,
+        value: record.value,
+        on: record.on,
+        temperatureC: temp,
+        humidityPct: hum,
+      });
+    } catch {
+      // Ignore timeline errors.
+    }
+
+    return record;
+  }
+
+  async upsertGasForUser(userId: string, input: GasInput): Promise<DeviceRecord> {
+    const title = input.title.trim();
+    const room = input.room.trim();
+
+    if (!title || !room) {
+      throw new BadRequestException('Invalid device input');
+    }
+
+    const gasValue = Number(input.gasValue);
+    if (!Number.isFinite(gasValue) || gasValue < 0) {
+      throw new BadRequestException('Invalid gas reading');
+    }
+
+    const gasDetected = Boolean(input.gasDetected);
+    const gasLevel = input.gasLevel;
+
+    // Compact, UI-friendly value string.
+    const value = `Gas: ${gasLevel} (${Math.round(gasValue)})`;
+
+    const updated = await this.deviceModel
+      .findOneAndUpdate(
+        { userId, title, room, type: 'gas' },
+        {
+          $setOnInsert: {
+            userId,
+            title,
+            room,
+            type: 'gas',
+            consumptionKwh: 0,
+          },
+          $set: {
+            value,
+            icon: 'wind',
+            on: true,
+            muted: false,
+          },
+        },
+        { new: true, upsert: true },
+      )
+      .lean()
+      .exec();
+
+    const record = this.toRecord(updated);
+
+    // Best-effort timeline point for every ingest.
+    try {
+      await this.deviceReadingModel.create({
+        userId,
+        deviceId: record.id,
+        title: record.title,
+        room: record.room,
+        type: record.type,
+        value: record.value,
+        on: record.on,
+        gasValue,
+        gasDetected,
+        gasLevel,
+      });
+    } catch {
+      // Ignore timeline errors.
+    }
+
+    return record;
+  }
+
+  async deleteAllForUser(userId: string): Promise<void> {
+    await this.deviceModel.deleteMany({ userId }).exec();
+    await this.deviceReadingModel.deleteMany({ userId }).exec();
   }
 
   private async ensureDefaults(userId: string): Promise<void> {
@@ -264,6 +479,7 @@ function clampValue(type: DeviceType, value: number): number {
   if (type === 'fan') return Math.max(0, Math.min(100, value));
   if (type === 'airConditioning') return Math.max(16, Math.min(30, value));
   if (type === 'heating') return Math.max(16, Math.min(28, value));
+  if (type === 'gas') return Math.max(0, Math.min(4095, value));
   return value;
 }
 
@@ -272,12 +488,16 @@ function formatValue(type: DeviceType, valueNumber: number): string {
   if (type === 'lighting') return `${Math.round(clamped)}%`;
   if (type === 'fan') return `${Math.round(clamped)}%`;
   if (type === 'airConditioning' || type === 'heating') return `${Math.round(clamped)}°C`;
+  if (type === 'temperatureHumidity') return `Temp: ${clamped.toFixed(1)}°C`;
+  if (type === 'gas') return `${Math.round(clamped)}`;
   return '';
 }
 
 function iconForType(type: DeviceType): DeviceIcon {
   if (type === 'airConditioning') return 'wind';
   if (type === 'heating') return 'thermo';
+  if (type === 'temperatureHumidity') return 'thermo';
+  if (type === 'gas') return 'wind';
   if (type === 'fan') return 'fan';
   return 'bulb';
 }

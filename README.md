@@ -26,6 +26,40 @@
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
 
+## IoT ingestion (ESP32)
+
+This API exposes a simple ingestion endpoint for LAN devices (ESP32) to push sensor readings.
+
+- Endpoint: `POST /api/iot/mq2`
+- Headers: `Content-Type: application/json`, `x-api-key: <IOT_INGEST_API_KEY>`
+- Env vars required on the API:
+  - `IOT_INGEST_API_KEY`: shared secret used by ESP32 requests (legacy fallback: `IOT_API_KEY`)
+  - `IOT_INGEST_USER_ID`: the user id that will “own” ingested devices/readings (legacy fallback: `IOT_USER_ID`)
+
+Payload example:
+
+```json
+{
+  "title": "MQ2",
+  "room": "living",
+  "gasValue": 512,
+  "gasDetected": true,
+  "gasLevel": "warning"
+}
+```
+
+## Google sign-in
+
+This project supports Google Sign-In using Google Identity Services (GIS): the frontend obtains a Google ID token and exchanges it with the API for a normal session cookie.
+
+- Frontend loads GIS in [sh-client/init-client-folder/src/index.html](sh-client/init-client-folder/src/index.html) and needs a public Web Client ID.
+- API verifies the ID token and issues a session cookie via `POST /api/auth/google`.
+
+Configuration:
+
+- API env var: `GOOGLE_CLIENT_ID=<your Google OAuth Web Client ID>`
+- Frontend global: set `window.__GOOGLE_CLIENT_ID__` in [sh-client/init-client-folder/src/index.html](sh-client/init-client-folder/src/index.html)
+
 ## Project setup
 
 ```bash

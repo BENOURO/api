@@ -3,12 +3,14 @@ import { ConfigService } from '@nestjs/config';
 import Stripe from 'stripe';
 import { UsersService } from '../../users/services/users.service';
 import type { PlanId } from '../dto/create-checkout-session.dto';
+import { SubscriptionsService } from '../../subscriptions/services/subscriptions.service';
 
 @Injectable()
 export class BillingService {
   constructor(
     private readonly configService: ConfigService,
     private readonly usersService: UsersService,
+    private readonly subscriptionsService: SubscriptionsService,
   ) {}
 
   private getStripeClient(): Stripe {
@@ -40,6 +42,22 @@ export class BillingService {
       throw new BadRequestException(`${envKey} is not configured`);
     }
     return priceId;
+  }
+
+  private getPlanIdFromPriceId(priceId: string | undefined): PlanId | undefined {
+    if (!priceId) return undefined;
+
+    const mappings: Array<{ planId: PlanId; envKey: string }> = [
+      { planId: 'basic', envKey: 'STRIPE_PRICE_BASIC' },
+      { planId: 'premium-plus', envKey: 'STRIPE_PRICE_PREMIUM_PLUS' },
+      { planId: 'extended-pro', envKey: 'STRIPE_PRICE_EXTENDED_PRO' },
+    ];
+
+    for (const mapping of mappings) {
+      const configured = this.configService.get<string>(mapping.envKey);
+      if (configured && configured === priceId) return mapping.planId;
+    }
+    return undefined;
   }
 
   async createSubscriptionCheckoutSession(userId: string, planId: PlanId): Promise<{ url: string }> {
@@ -96,5 +114,123 @@ export class BillingService {
     }
 
     return { url };
+  }
+
+  async syncCheckoutSession(userId: string, sessionId: string): Promise<{ synced: boolean }> {
+    const normalizedSessionId = (sessionId ?? '').trim();
+    if (!normalizedSessionId) {
+      throw new BadRequestException('Missing sessionId');
+    }
+
+    const stripe = this.getStripeClient();
+
+    const session = (await stripe.checkout.sessions.retrieve(normalizedSessionId)) as Stripe.Checkout.Session;
+
+    if (session.mode !== 'subscription') {
+      throw new BadRequestException('Checkout session is not a subscription');
+    }
+
+    const sessionUserId = session.metadata?.['userId'];
+    const clientRef = typeof session.client_reference_id === 'string' ? session.client_reference_id : undefined;
+    if (sessionUserId && sessionUserId !== userId) {
+      throw new UnauthorizedException();
+    }
+    if (!sessionUserId && clientRef && clientRef !== userId) {
+      throw new UnauthorizedException();
+    }
+
+    const subscriptionId =
+      typeof session.subscription === 'string'
+        ? session.subscription
+        : typeof (session.subscription as any)?.id === 'string'
+          ? (session.subscription as any).id
+          : null;
+    const customerId = typeof session.customer === 'string' ? session.customer : null;
+
+    if (!subscriptionId) {
+      throw new BadRequestException('Checkout session has no subscription');
+    }
+
+    const subscription = (await stripe.subscriptions.retrieve(subscriptionId)) as unknown as Stripe.Subscription;
+
+    const status = subscription.status;
+    const anySub = subscription as any;
+    const unix = anySub?.current_period_end;
+    const currentPeriodEnd = typeof unix === 'number' ? new Date(unix * 1000) : undefined;
+    const cancelAtPeriodEnd = typeof anySub?.cancel_at_period_end === 'boolean' ? anySub.cancel_at_period_end : undefined;
+
+    const price = anySub?.items?.data?.[0]?.price;
+    const priceId = typeof price?.id === 'string' ? price.id : undefined;
+    const priceUnitAmount = typeof price?.unit_amount === 'number' ? price.unit_amount : undefined;
+    const priceCurrency = typeof price?.currency === 'string' ? price.currency : undefined;
+    const priceInterval = typeof price?.recurring?.interval === 'string' ? price.recurring.interval : undefined;
+    const priceIntervalCount = typeof price?.recurring?.interval_count === 'number' ? price.recurring.interval_count : undefined;
+
+    const planIdFromSession = session.metadata?.['planId'];
+    const planIdFromSub = (subscription as any)?.metadata?.planId;
+    const inferredPlanId = this.getPlanIdFromPriceId(priceId);
+    const planId =
+      (typeof planIdFromSession === 'string' && planIdFromSession ? planIdFromSession : undefined) ??
+      (typeof planIdFromSub === 'string' && planIdFromSub ? planIdFromSub : undefined) ??
+      inferredPlanId;
+
+    await this.subscriptionsService.upsertByStripeSubscriptionId(subscriptionId, userId, {
+      stripeCustomerId: customerId ?? undefined,
+      status,
+      planId,
+      priceId,
+      priceUnitAmount,
+      priceCurrency,
+      priceInterval,
+      priceIntervalCount,
+      currentPeriodEnd,
+      cancelAtPeriodEnd,
+    });
+
+    await this.usersService.updateStripeBilling(userId, {
+      stripeCustomerId: customerId ?? undefined,
+      stripeSubscriptionId: subscriptionId,
+      subscriptionStatus: status,
+      currentPlanId: planId,
+      currentPeriodEnd,
+    });
+
+    // Enforce a single Stripe subscription per user.
+    // Safe to do here because this method runs after a successful Checkout.
+    if (customerId) {
+      try {
+        const list = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 });
+        const userIdStr = String(userId);
+
+        for (const s of list.data ?? []) {
+          if (!s?.id || s.id === subscriptionId) continue;
+
+          const metaUserId = typeof (s as any)?.metadata?.userId === 'string' ? (s as any).metadata.userId : '';
+          if (metaUserId !== userIdStr) continue;
+
+          const sStatus = (s as any)?.status;
+          if (sStatus === 'canceled' || sStatus === 'incomplete_expired') continue;
+
+          try {
+            await stripe.subscriptions.cancel(s.id);
+          } catch {
+            // Ignore cancellation errors (already canceled, not found, etc.).
+          }
+
+          try {
+            await this.subscriptionsService.updateByStripeSubscriptionId(s.id, {
+              status: 'canceled',
+              cancelAtPeriodEnd: false,
+            });
+          } catch {
+            // Ignore local sync errors.
+          }
+        }
+      } catch {
+        // Ignore Stripe list errors.
+      }
+    }
+
+    return { synced: true };
   }
 }

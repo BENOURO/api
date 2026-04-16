@@ -17,6 +17,25 @@ function getPriceIdFromSubscription(subscription: Stripe.Subscription): string |
   return typeof priceId === 'string' ? priceId : undefined;
 }
 
+function getPriceDetailsFromSubscription(subscription: Stripe.Subscription): {
+  priceId?: string;
+  priceUnitAmount?: number;
+  priceCurrency?: string;
+  priceInterval?: string;
+  priceIntervalCount?: number;
+} {
+  const price = (subscription as any)?.items?.data?.[0]?.price;
+
+  const priceId = typeof price?.id === 'string' ? price.id : undefined;
+  const priceUnitAmount = typeof price?.unit_amount === 'number' ? price.unit_amount : undefined;
+  const priceCurrency = typeof price?.currency === 'string' ? price.currency : undefined;
+  const priceInterval = typeof price?.recurring?.interval === 'string' ? price.recurring.interval : undefined;
+  const priceIntervalCount =
+    typeof price?.recurring?.interval_count === 'number' ? price.recurring.interval_count : undefined;
+
+  return { priceId, priceUnitAmount, priceCurrency, priceInterval, priceIntervalCount };
+}
+
 @Controller('webhooks')
 export class StripeWebhooksController {
   constructor(
@@ -69,12 +88,21 @@ export class StripeWebhooksController {
         let status: string | undefined;
         let currentPeriodEnd: Date | undefined;
         let priceId: string | undefined;
+        let priceUnitAmount: number | undefined;
+        let priceCurrency: string | undefined;
+        let priceInterval: string | undefined;
+        let priceIntervalCount: number | undefined;
         let cancelAtPeriodEnd: boolean | undefined;
         if (subscriptionId) {
           const subscription = (await stripe.subscriptions.retrieve(subscriptionId)) as unknown as Stripe.Subscription;
           status = subscription.status;
           currentPeriodEnd = getCurrentPeriodEndFromSubscription(subscription);
-          priceId = getPriceIdFromSubscription(subscription);
+          const price = getPriceDetailsFromSubscription(subscription);
+          priceId = price.priceId;
+          priceUnitAmount = price.priceUnitAmount;
+          priceCurrency = price.priceCurrency;
+          priceInterval = price.priceInterval;
+          priceIntervalCount = price.priceIntervalCount;
           cancelAtPeriodEnd = (subscription as any)?.cancel_at_period_end;
         }
 
@@ -84,6 +112,10 @@ export class StripeWebhooksController {
             status,
             planId: planId ?? undefined,
             priceId,
+            priceUnitAmount,
+            priceCurrency,
+            priceInterval,
+            priceIntervalCount,
             currentPeriodEnd,
             cancelAtPeriodEnd,
           });
@@ -97,6 +129,42 @@ export class StripeWebhooksController {
           currentPlanId: planId,
           currentPeriodEnd,
         });
+
+        // Enforce a single Stripe subscription per user:
+        // cancel any older subscriptions created for the same user.
+        if (customerId && subscriptionId) {
+          try {
+            const list = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 });
+            const userIdStr = String(userId);
+
+            for (const s of list.data ?? []) {
+              if (!s?.id || s.id === subscriptionId) continue;
+
+              const metaUserId = typeof (s as any)?.metadata?.userId === 'string' ? (s as any).metadata.userId : '';
+              if (metaUserId !== userIdStr) continue;
+
+              const sStatus = (s as any)?.status;
+              if (sStatus === 'canceled' || sStatus === 'incomplete_expired') continue;
+
+              try {
+                await stripe.subscriptions.cancel(s.id);
+              } catch {
+                // Ignore cancellation errors.
+              }
+
+              try {
+                await this.subscriptionsService.updateByStripeSubscriptionId(s.id, {
+                  status: 'canceled',
+                  cancelAtPeriodEnd: false,
+                });
+              } catch {
+                // Ignore local sync errors.
+              }
+            }
+          } catch {
+            // Ignore Stripe list errors.
+          }
+        }
         break;
       }
 
@@ -105,7 +173,12 @@ export class StripeWebhooksController {
         const subscription = event.data.object as Stripe.Subscription;
         const status = subscription.status;
         const currentPeriodEnd = getCurrentPeriodEndFromSubscription(subscription);
-        const priceId = getPriceIdFromSubscription(subscription);
+        const price = getPriceDetailsFromSubscription(subscription);
+        const priceId = price.priceId;
+        const priceUnitAmount = price.priceUnitAmount;
+        const priceCurrency = price.priceCurrency;
+        const priceInterval = price.priceInterval;
+        const priceIntervalCount = price.priceIntervalCount;
         const cancelAtPeriodEnd = (subscription as any)?.cancel_at_period_end;
 
         const userIdFromMetadata = (subscription as any)?.metadata?.userId;
@@ -117,6 +190,10 @@ export class StripeWebhooksController {
             status,
             planId: typeof planIdFromMetadata === 'string' ? planIdFromMetadata : undefined,
             priceId,
+            priceUnitAmount,
+            priceCurrency,
+            priceInterval,
+            priceIntervalCount,
             currentPeriodEnd,
             cancelAtPeriodEnd,
           });
@@ -124,6 +201,10 @@ export class StripeWebhooksController {
           await this.subscriptionsService.updateByStripeSubscriptionId(subscription.id, {
             status,
             priceId,
+            priceUnitAmount,
+            priceCurrency,
+            priceInterval,
+            priceIntervalCount,
             currentPeriodEnd,
             cancelAtPeriodEnd,
           });

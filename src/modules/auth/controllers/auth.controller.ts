@@ -15,6 +15,7 @@ import { ConfigService } from '@nestjs/config';
 import { AuthService } from '../services/auth.service';
 import { RegisterDto } from '../dto/register.dto';
 import { LoginDto } from '../dto/login.dto';
+import { GoogleLoginDto } from '../dto/google-login.dto';
 import { UpdateProfileDto } from '../dto/update-profile.dto';
 import { ChangePasswordDto } from '../dto/change-password.dto';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
@@ -32,26 +33,33 @@ export class AuthController {
     private readonly sessionsService: SessionsService,
   ) {}
 
-  private setCookie(res: Response, token: string): void {
+  private getCookieOptions(req: Request) {
     const isProd = this.configService.get('NODE_ENV') === 'production';
-    res.cookie(COOKIE_NAME, token, {
+    const forwardedProto = req.headers['x-forwarded-proto'];
+    const isHttps = req.secure || forwardedProto === 'https';
+
+    // If you run "production" locally on http://, `secure: true` prevents the cookie from being set,
+    // which makes login appear broken. We only mark cookies `secure` when the request is actually HTTPS.
+    const secure = isProd ? isHttps : false;
+
+    return {
       httpOnly: true,
       // Must be available to all API routes (not only /api/auth/*)
       path: '/',
-      sameSite: isProd ? 'strict' : 'lax',
-      secure: isProd,
+      sameSite: 'lax' as const,
+      secure,
+    };
+  }
+
+  private setCookie(res: Response, token: string, req: Request): void {
+    res.cookie(COOKIE_NAME, token, {
+      ...this.getCookieOptions(req),
       maxAge: 24 * 60 * 60 * 1000,
     });
   }
 
-  private clearCookie(res: Response): void {
-    const isProd = this.configService.get('NODE_ENV') === 'production';
-    res.clearCookie(COOKIE_NAME, {
-      httpOnly: true,
-      path: '/',
-      sameSite: isProd ? 'strict' : 'lax',
-      secure: isProd,
-    });
+  private clearCookie(res: Response, req: Request): void {
+    res.clearCookie(COOKIE_NAME, this.getCookieOptions(req));
   }
 
   @Post('register')
@@ -64,7 +72,7 @@ export class AuthController {
       userAgent: req.headers['user-agent'],
       ip: req.ip,
     });
-    this.setCookie(res, accessToken);
+    this.setCookie(res, accessToken, req);
     return { user };
   }
 
@@ -78,7 +86,21 @@ export class AuthController {
       userAgent: req.headers['user-agent'],
       ip: req.ip,
     });
-    this.setCookie(res, accessToken);
+    this.setCookie(res, accessToken, req);
+    return { user };
+  }
+
+  @Post('google')
+  async googleLogin(
+    @Body() dto: GoogleLoginDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { accessToken, user } = await this.authService.loginWithGoogle(dto.credential, {
+      userAgent: req.headers['user-agent'],
+      ip: req.ip,
+    });
+    this.setCookie(res, accessToken, req);
     return { user };
   }
 
@@ -114,7 +136,7 @@ export class AuthController {
       userAgent: req.headers['user-agent'],
       ip: req.ip,
     });
-    this.setCookie(res, accessToken);
+    this.setCookie(res, accessToken, req);
     return { user };
   }
 
@@ -135,7 +157,7 @@ export class AuthController {
         // Ignore invalid/expired tokens; logout still clears cookie.
       }
     }
-    this.clearCookie(res);
+    this.clearCookie(res, req);
     return { ok: true };
   }
 

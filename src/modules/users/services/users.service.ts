@@ -30,6 +30,35 @@ export class UsersService {
     return this.userModel.findOne({ stripeSubscriptionId: subscriptionId }).exec();
   }
 
+  async listAllSafeUsers() {
+    const users = await this.userModel
+      .find({})
+      .sort({ createdAt: -1 })
+      .exec();
+    return users.map((u) => this.toSafeUser(u));
+  }
+
+  async updateRole(userId: string, role: Role) {
+    const user = await this.findById(userId);
+    if (!user) throw new NotFoundException('User not found');
+    user.role = role;
+    const saved = await user.save();
+    return this.toSafeUser(saved);
+  }
+
+  async setBanned(userId: string, banned: boolean) {
+    const user = await this.findById(userId);
+    if (!user) throw new NotFoundException('User not found');
+    user.banned = Boolean(banned);
+    const saved = await user.save();
+    return this.toSafeUser(saved);
+  }
+
+  async deleteById(userId: string): Promise<void> {
+    const deleted = await this.userModel.findByIdAndDelete(userId).exec();
+    if (!deleted) throw new NotFoundException('User not found');
+  }
+
   async create(
     firstName: string,
     lastName: string,
@@ -99,6 +128,7 @@ export class UsersService {
       lastName: user.lastName,
       email: user.email,
       role: user.role,
+      banned: Boolean((user as any).banned),
       createdAt: user.createdAt,
     };
   }

@@ -11,6 +11,10 @@ import { HistoryModule } from './modules/history/history.module';
 import { WebhooksModule } from './modules/webhooks/webhooks.module';
 import { BillingModule } from './modules/billing/billing.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
+import { CamerasModule } from './modules/cameras/cameras.module';
+import { RecordingsModule } from './modules/recordings/recordings.module';
+import { ComplaintsModule } from './modules/complaints/complaints.module';
+import { AdminModule } from './modules/admin/admin.module';
 
 @Module({
   imports: [
@@ -37,9 +41,13 @@ import { SubscriptionsModule } from './modules/subscriptions/subscriptions.modul
     NotificationsModule,
     HistoryModule,
     DevicesModule,
+    CamerasModule,
+    RecordingsModule,
     WebhooksModule,
     BillingModule,
     SubscriptionsModule,
+    ComplaintsModule,
+    AdminModule,
   ],
 })
 export class AppModule {}

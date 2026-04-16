@@ -52,7 +52,9 @@ async function bootstrap() {
     }),
   );
 
-  await app.listen(process.env.PORT ?? 3000);
+  const port = process.env.PORT ?? 3000;
+  // Bind on all interfaces so LAN devices (ESP32) can reach the API.
+  await app.listen(port, '0.0.0.0');
   console.log(`Application running on: ${await app.getUrl()}`);
 }
 bootstrap();

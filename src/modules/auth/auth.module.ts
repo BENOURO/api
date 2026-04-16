@@ -38,5 +38,6 @@ function getJwtSecret(configService: ConfigService): string {
   ],
   controllers: [AuthController],
   providers: [AuthService, SessionsService, JwtStrategy],
+  exports: [SessionsService],
 })
 export class AuthModule {}

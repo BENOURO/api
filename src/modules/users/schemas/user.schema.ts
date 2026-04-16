@@ -24,6 +24,9 @@ export class User {
   @Prop({ type: String, enum: Role, default: Role.Resident })
   role: Role;
 
+  @Prop({ type: Boolean, default: false })
+  banned: boolean;
+
   // Stripe billing fields (optional)
   @Prop({ required: false })
   stripeCustomerId?: string;

@@ -48,6 +48,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (!user) {
       throw new UnauthorizedException();
     }
+
+    if ((user as any).banned) {
+      throw new UnauthorizedException('Account is banned');
+    }
     return this.usersService.toSafeUser(user);
   }
 }
