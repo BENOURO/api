@@ -26,27 +26,119 @@
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
 
-## IoT ingestion (ESP32)
+## IoT ingestion (ESP32) via MQTT (Mosquitto)
 
-This API exposes a simple ingestion endpoint for LAN devices (ESP32) to push sensor readings.
+If you switched to Mosquitto + MQTT, the API can also subscribe to your sensor topics and ingest readings automatically.
 
-- Endpoint: `POST /api/iot/mq2`
-- Headers: `Content-Type: application/json`, `x-api-key: <IOT_INGEST_API_KEY>`
-- Env vars required on the API:
-  - `IOT_INGEST_API_KEY`: shared secret used by ESP32 requests (legacy fallback: `IOT_API_KEY`)
-  - `IOT_INGEST_USER_ID`: the user id that will “own” ingested devices/readings (legacy fallback: `IOT_USER_ID`)
+### What the API listens to
 
-Payload example:
+By default the API subscribes to:
+
+- DHT22 (temperature + humidity in one topic): `smarthome/+/dht22`
+- MQ2: `smarthome/+/mq2`
+- Flame: `smarthome/+/flame`
+- Alerts: `smarthome/alerts`
+
+With your ESP32 sketch topics:
+
+- `smarthome/salon/dht22`
+- `smarthome/salon/mq2`
+- `smarthome/salon/flame`
+- `smarthome/alerts`
+
+Payload format expected (matches your Arduino sketch `publishData(...)`):
 
 ```json
-{
-  "title": "MQ2",
-  "room": "living",
-  "gasValue": 512,
-  "gasDetected": true,
-  "gasLevel": "warning"
-}
+{ "device": "esp32_smart_home", "sensor": "temperature", "value": 23.4, "unit": "C", "status": "normal" }
 ```
+
+The API pairs temperature + humidity received close together (default window: 2 minutes) and then calls the existing `DevicesService.upsertTemperatureHumidityForUser(...)`.
+
+### MQ2 via MQTT
+
+The API can also ingest MQ2 readings via MQTT.
+
+- Default topic: `smarthome/+/mq2`
+- Example: `smarthome/salon/mq2`
+
+Payload example (recommended):
+
+```json
+{ "gasValue": 512, "gasDetected": true, "gasLevel": "warning" }
+```
+
+Your ESP32 sketch payload also works:
+
+```json
+{ "device": "esp32_smart_home", "sensor": "MQ2", "value": 1500, "unit": "ADC", "status": "warning" }
+```
+
+### Flame via MQTT
+
+- Default topic: `smarthome/+/flame`
+- Example: `smarthome/salon/flame`
+
+ESP32 sketch payload example:
+
+```json
+{ "device": "esp32_smart_home", "sensor": "FLAME", "value": 1, "unit": "state", "status": "critical" }
+```
+
+When a flame is detected, the API writes a security event into History.
+
+### Alerts topic
+
+- Default topic: `smarthome/alerts`
+
+ESP32 sketch payload example (`publishAlert(...)`):
+
+```json
+{ "device":"esp32_smart_home", "type":"TEMP_HIGH", "sensor":"DHT22", "severity":"warning", "message":"Temperature trop elevee", "value":35.2, "threshold":35.0 }
+```
+
+### Env vars
+
+Set these in `.env` (API side):
+
+- `MQTT_INGEST_ENABLED=true` to enable MQTT ingestion
+
+User routing (choose one):
+
+- Fixed user (default/simple): `MQTT_INGEST_USER_ID=<userId>`
+- Dynamic user from topic: `MQTT_INGEST_USER_ID_FROM_TOPIC=true`
+  - Topic format must be `.../<userId>/<room>/<metric>`
+  - Example: `smarthome/USER123/salon/temperature`
+- Dynamic user from payload: `MQTT_INGEST_USER_ID_FROM_PAYLOAD=true`
+  - Payload must include `userId`
+
+Safety (recommended if using dynamic user ids):
+
+- `MQTT_INGEST_ALLOWED_USER_IDS=userId1,userId2`
+
+Connection settings (pick one style):
+
+- `MQTT_URL=mqtt://192.168.1.99:1883`
+
+or
+
+- `MQTT_HOST=192.168.1.99`
+- `MQTT_PORT=1883`
+
+Optional:
+
+- `MQTT_USERNAME=` / `MQTT_PASSWORD=` (if your broker requires auth)
+- `MQTT_CLIENT_ID=sh-api`
+- `MQTT_DHT_TITLE=DHT22` (device title used in the database)
+- `MQTT_DHT_TOPIC=smarthome/+/dht22`
+- `MQTT_DHT_TEMP_TOPIC=smarthome/+/temperature`
+- `MQTT_DHT_HUM_TOPIC=smarthome/+/humidity`
+- `MQTT_MQ2_TOPIC=smarthome/+/mq2`
+- `MQTT_MQ2_TITLE=MQ2`
+- `MQTT_FLAME_TOPIC=smarthome/+/flame`
+- `MQTT_ALERTS_TOPIC=smarthome/alerts`
+- `MQTT_STATUS_TOPIC=smarthome/device/status`
+- `MQTT_DHT_PAIR_WINDOW_MS=120000`
+- `MQTT_INGEST_IGNORE_RETAINED=false` (set `true` if you don’t want retained messages to create timeline points after API restarts)
 
 ## Google sign-in
 
@@ -59,6 +151,13 @@ Configuration:
 
 - API env var: `GOOGLE_CLIENT_ID=<your Google OAuth Web Client ID>`
 - Frontend global: set `window.__GOOGLE_CLIENT_ID__` in [sh-client/init-client-folder/src/index.html](sh-client/init-client-folder/src/index.html)
+
+## Complaint moderation (OpenAI)
+
+Complaints submitted to `POST /api/complaints` are moderated server-side using OpenAI's Moderation API.
+
+- Env var required on the API: `OPENAI_API_KEY=<your OpenAI API key>`
+- Behavior: if the complaint text is flagged as offensive, the API returns HTTP 400 and the complaint is not saved.
 
 ## Project setup
 

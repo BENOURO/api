@@ -6,8 +6,16 @@ export type DeviceDocument = HydratedDocument<Device> & {
   updatedAt: Date;
 };
 
-export type DeviceType = 'lighting' | 'airConditioning' | 'heating' | 'fan' | 'temperatureHumidity' | 'gas';
-export type DeviceIcon = 'wind' | 'bulb' | 'fan' | 'thermo';
+export type DeviceType =
+  | 'lighting'
+  | 'airConditioning'
+  | 'heating'
+  | 'fan'
+  | 'temperatureHumidity'
+  | 'gas'
+  | 'flame';
+
+export type DeviceIcon = 'wind' | 'bulb' | 'fan' | 'thermo' | 'flame';
 
 @Schema({ timestamps: true })
 export class Device {

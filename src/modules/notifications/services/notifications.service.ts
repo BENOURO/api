@@ -150,7 +150,7 @@ export class NotificationsService {
       .findOneAndUpdate(
         { _id: id, userId },
         { $set: { readAt: new Date() } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .lean()
       .exec();

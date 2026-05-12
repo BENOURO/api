@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   NotFoundException,
   Param,
@@ -54,5 +55,15 @@ export class DevicesController {
     const updated = await this.devicesService.updateForUser(userId, id, dto, actorName);
     if (!updated) throw new NotFoundException();
     return updated;
+  }
+
+  @Delete(':id')
+  async delete(@Req() req: AuthedRequest, @Param('id') id: string) {
+    const userId = this.getUserId(req);
+    const actorName = req.user?.firstName && req.user?.lastName ? `${req.user.firstName} ${req.user.lastName}` : undefined;
+
+    const deleted = await this.devicesService.deleteForUser(userId, id, actorName);
+    if (!deleted) throw new NotFoundException();
+    return { ok: true };
   }
 }

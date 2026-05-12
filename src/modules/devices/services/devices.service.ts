@@ -32,6 +32,12 @@ type GasInput = {
   gasLevel: 'normal' | 'warning' | 'danger';
 };
 
+type FlameInput = {
+  title: string;
+  room: string;
+  detected: boolean;
+};
+
 type NewDeviceInput = {
   title: string;
   room: string;
@@ -132,6 +138,7 @@ export class DevicesService {
         gasValue: typeof (r as any).gasValue === 'number' ? (r as any).gasValue : undefined,
         gasDetected: typeof (r as any).gasDetected === 'boolean' ? (r as any).gasDetected : undefined,
         gasLevel: typeof (r as any).gasLevel === 'string' ? (r as any).gasLevel : undefined,
+        flameDetected: typeof (r as any).flameDetected === 'boolean' ? (r as any).flameDetected : undefined,
         createdAt: new Date((r as any).createdAt ?? Date.now()).toISOString(),
       }));
   }
@@ -238,7 +245,7 @@ export class DevicesService {
     }
 
     const updated = await this.deviceModel
-      .findOneAndUpdate({ _id: id, userId }, { $set: update }, { new: true })
+      .findOneAndUpdate({ _id: id, userId }, { $set: update }, { returnDocument: 'after' })
       .lean()
       .exec();
 
@@ -338,7 +345,7 @@ export class DevicesService {
             muted: false,
           },
         },
-        { new: true, upsert: true },
+        { upsert: true, returnDocument: 'after' },
       )
       .lean()
       .exec();
@@ -402,7 +409,7 @@ export class DevicesService {
             muted: false,
           },
         },
-        { new: true, upsert: true },
+        { upsert: true, returnDocument: 'after' },
       )
       .lean()
       .exec();
@@ -425,6 +432,91 @@ export class DevicesService {
       });
     } catch {
       // Ignore timeline errors.
+    }
+
+    return record;
+  }
+
+  async upsertFlameForUser(userId: string, input: FlameInput): Promise<DeviceRecord> {
+    const title = input.title.trim();
+    const room = input.room.trim();
+
+    if (!title || !room) {
+      throw new BadRequestException('Invalid device input');
+    }
+
+    const detected = Boolean(input.detected);
+    const value = detected ? 'Flame: detected' : 'Flame: normal';
+
+    const updated = await this.deviceModel
+      .findOneAndUpdate(
+        { userId, title, room, type: 'flame' },
+        {
+          $setOnInsert: {
+            userId,
+            title,
+            room,
+            type: 'flame',
+            consumptionKwh: 0,
+          },
+          $set: {
+            value,
+            icon: 'flame',
+            on: true,
+            muted: false,
+          },
+        },
+        { upsert: true, returnDocument: 'after' },
+      )
+      .lean()
+      .exec();
+
+    const record = this.toRecord(updated);
+
+    // Best-effort timeline point for every ingest.
+    try {
+      await this.deviceReadingModel.create({
+        userId,
+        deviceId: record.id,
+        title: record.title,
+        room: record.room,
+        type: record.type,
+        value: record.value,
+        on: record.on,
+        flameDetected: detected,
+      });
+    } catch {
+      // Ignore timeline errors.
+    }
+
+    return record;
+  }
+
+  async deleteForUser(userId: string, id: string, actorName?: string): Promise<DeviceRecord | null> {
+    const deleted = await this.deviceModel.findOneAndDelete({ _id: id, userId }).lean().exec();
+    if (!deleted) return null;
+
+    const record = this.toRecord(deleted);
+
+    // Best-effort cleanup.
+    try {
+      await this.deviceReadingModel.deleteMany({ userId, deviceId: record.id }).exec();
+    } catch {
+      // Ignore cleanup errors.
+    }
+
+    // Best-effort history logging.
+    try {
+      await this.historyService.createForUser(userId, {
+        category: 'devices',
+        icon: 'bulb',
+        title: "Suppression de l'appareil",
+        subtitle: `${record.title} supprimé`,
+        actorName: actorName?.trim() || undefined,
+        locationLabel: toRoomLabel(record.room),
+      });
+    } catch {
+      // Ignore history errors.
     }
 
     return record;
@@ -499,6 +591,7 @@ function iconForType(type: DeviceType): DeviceIcon {
   if (type === 'temperatureHumidity') return 'thermo';
   if (type === 'gas') return 'wind';
   if (type === 'fan') return 'fan';
+  if (type === 'flame') return 'flame';
   return 'bulb';
 }
 

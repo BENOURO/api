@@ -46,7 +46,7 @@ export class RoomsService {
       .findOneAndUpdate(
         { userId, key },
         { $setOnInsert: { userId, key, label } },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: 'after' },
       )
       .lean()
       .exec();

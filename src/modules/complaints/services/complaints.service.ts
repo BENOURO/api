@@ -1,7 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { Complaint, ComplaintDocument, ComplaintStatus } from '../schemas/complaint.schema';
+import { findOffensiveToken } from '../utils/offensive-language';
+import { OpenAiModerationService } from './openai-moderation.service';
 
 export type ComplaintRecord = {
   id: string;
@@ -17,13 +19,31 @@ export class ComplaintsService {
   constructor(
     @InjectModel(Complaint.name)
     private readonly complaintModel: Model<ComplaintDocument>,
+    private readonly moderation: OpenAiModerationService,
   ) {}
 
   async createForUser(userId: string, input: { title: string; message: string }): Promise<ComplaintRecord> {
+    const title = input.title.trim();
+    const message = input.message.trim();
+
+    // Quick local filter (cheap). Still do OpenAI moderation below.
+    const badInTitle = findOffensiveToken(title);
+    const badInMessage = findOffensiveToken(message);
+    const bad = badInTitle ?? badInMessage;
+    if (bad) {
+      throw new BadRequestException('Your complaint contains offensive language. Please rephrase and try again.');
+    }
+
+    // Authoritative AI moderation (French/English supported).
+    const flagged = await this.moderation.isFlagged(`${title}\n\n${message}`);
+    if (flagged) {
+      throw new BadRequestException('Your complaint contains offensive language. Please rephrase and try again.');
+    }
+
     const created = await this.complaintModel.create({
       userId,
-      title: input.title.trim(),
-      message: input.message.trim(),
+      title,
+      message,
       status: 'open',
     });
     const saved = await created.save();
@@ -50,7 +70,7 @@ export class ComplaintsService {
 
   async updateStatus(id: string, status: ComplaintStatus): Promise<ComplaintRecord> {
     const updated = await this.complaintModel
-      .findByIdAndUpdate(id, { $set: { status } }, { new: true })
+      .findByIdAndUpdate(id, { $set: { status } }, { returnDocument: 'after' })
       .lean()
       .exec();
 

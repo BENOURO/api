@@ -35,6 +35,7 @@
     "cookie-parser": "^1.4.7",
     "google-auth-library": "^10.6.2",
     "mongoose": "^9.3.0",
+    "mqtt": "^5.15.1",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "reflect-metadata": "^0.2.0",

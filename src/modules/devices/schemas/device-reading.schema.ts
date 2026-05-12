@@ -48,6 +48,10 @@ export class DeviceReading {
 
   @Prop({ required: false, trim: true })
   gasLevel?: string;
+
+  // Optional boolean for flame sensors.
+  @Prop({ required: false })
+  flameDetected?: boolean;
 }
 
 export const DeviceReadingSchema = SchemaFactory.createForClass(DeviceReading);

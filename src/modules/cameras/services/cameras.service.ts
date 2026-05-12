@@ -75,7 +75,7 @@ export class CamerasService {
     if (typeof patch.storageTotalGb === 'number') update.storageTotalGb = patch.storageTotalGb;
 
     const updated = await this.cameraModel
-      .findOneAndUpdate({ _id: id, userId }, { $set: update }, { new: true })
+      .findOneAndUpdate({ _id: id, userId }, { $set: update }, { returnDocument: 'after' })
       .lean()
       .exec();
 

@@ -109,7 +109,7 @@ export class SubscriptionsService {
             updatedAt: now,
           },
         },
-        { new: true, upsert: true },
+        { upsert: true, returnDocument: 'after' },
       )
       .exec();
   }
@@ -123,7 +123,7 @@ export class SubscriptionsService {
       .findOneAndUpdate(
         { stripeSubscriptionId },
         { $set: { ...patch, updatedAt: now } },
-        { new: true },
+        { returnDocument: 'after' },
       )
       .exec();
   }
