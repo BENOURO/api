@@ -67,11 +67,13 @@ export class SubscriptionsService {
     }
 
     const existingUser = await this.usersService.findByEmail(email);
+    if (!existingUser) {
+      throw new BadRequestException('No user found with this email');
+    }
+
     const fullName = (() => {
-      if (existingUser) {
-        const composed = `${existingUser.firstName ?? ''} ${existingUser.lastName ?? ''}`.trim();
-        if (composed) return composed;
-      }
+      const composed = `${existingUser.firstName ?? ''} ${existingUser.lastName ?? ''}`.trim();
+      if (composed) return composed;
       const local = email.split('@')[0] ?? '';
       const normalized = local.replace(/[._-]+/g, ' ').trim();
       return normalized || 'Member';
