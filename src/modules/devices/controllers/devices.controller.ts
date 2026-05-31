@@ -7,19 +7,20 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { JwtSubscriptionGuard } from '../../auth/guards/jwt-subscription.guard';
 import { CreateDeviceDto } from '../dto/create-device.dto';
 import { UpdateDeviceDto } from '../dto/update-device.dto';
 import { DevicesService } from '../services/devices.service';
 
 type AuthedRequest = Request & { user?: { id?: string; firstName?: string; lastName?: string } };
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtSubscriptionGuard)
 @Controller('devices')
 export class DevicesController {
   constructor(private readonly devicesService: DevicesService) {}
@@ -34,6 +35,17 @@ export class DevicesController {
   async list(@Req() req: AuthedRequest) {
     const userId = this.getUserId(req);
     return this.devicesService.listForUser(userId);
+  }
+
+  @Get(':id/timeline')
+  async timeline(
+    @Req() req: AuthedRequest,
+    @Param('id') id: string,
+    @Query('limit') limit?: string,
+  ) {
+    const userId = this.getUserId(req);
+    const points = await this.devicesService.listTimelineForDevice(userId, id, Number(limit) || 60);
+    return { points };
   }
 
   @Post()

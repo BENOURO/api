@@ -8,6 +8,7 @@ import type { RecordingMode } from '../schemas/recording.schema';
 import { RecordingsService, type RecordingRecord } from './recordings.service';
 import { CamerasService } from '../../cameras/services/cameras.service';
 import type { StartRecordingDto } from '../dto/start-recording.dto';
+import { resolveUploadsDir } from '../../../common/utils/uploads-dir';
 
 type Session = {
   sessionId: string;
@@ -27,7 +28,7 @@ function safeFilename(value: string): string {
 }
 
 function recordingsRootDir(): string {
-  return resolve(process.cwd(), 'uploads', 'recordings');
+  return resolveUploadsDir('recordings');
 }
 
 @Injectable()
@@ -43,8 +44,12 @@ export class RecordingJobsService {
     let streamUrl = (dto.streamUrl ?? '').trim();
     if (!streamUrl) {
       const camera = await this.camerasService.getForUser(userId, dto.cameraId);
-      if (!camera) throw new NotFoundException('Camera not found');
-      streamUrl = (camera.streamUrl ?? '').trim();
+      if (camera) {
+        streamUrl = (camera.streamUrl ?? '').trim();
+      }
+    }
+    if (!streamUrl) {
+      streamUrl = (process.env.ESP32_STREAM_URL ?? '').trim();
     }
     if (!streamUrl) {
       throw new BadRequestException('Camera streamUrl is not configured');
@@ -61,13 +66,31 @@ export class RecordingJobsService {
 
     const title = (dto.title ?? `Recording ${ts}`).trim();
 
+    const ffmpegDebug = (process.env.FFMPEG_DEBUG ?? '').trim() === '1';
+    const logLevel = ffmpegDebug ? 'info' : 'error';
+    const relayToken = (process.env.RELAY_TOKEN ?? '').trim();
+    const relayPort = (process.env.PORT ?? '').trim() || '3000';
+    const relayUrl = `http://127.0.0.1:${relayPort}/api/relay/stream?src=${encodeURIComponent(streamUrl)}` +
+      (relayToken ? `&token=${encodeURIComponent(relayToken)}` : '');
+
+    // eslint-disable-next-line no-console
+    console.log(`[ffmpeg:${sessionId}] using relay ${relayUrl}`);
+
     const args = [
       '-y',
       '-hide_banner',
       '-loglevel',
-      'error',
+      logLevel,
+      '-user_agent',
+      'sh-api/1.0',
+      '-headers',
+      'Accept: multipart/x-mixed-replace,image/jpeg,*/*\r\n',
+      '-rw_timeout',
+      '5000000',
+      '-f',
+      'mjpeg',
       '-i',
-      streamUrl,
+      relayUrl,
       '-an',
       // MJPEG -> H.264 MP4
       '-c:v',
@@ -81,6 +104,21 @@ export class RecordingJobsService {
 
     const ffmpegPath = (process.env.FFMPEG_PATH ?? '').trim() || 'ffmpeg';
     const proc = spawn(ffmpegPath, args, { windowsHide: true });
+
+    proc.stderr.on('data', (chunk: Buffer) => {
+      const msg = chunk.toString().trim();
+      if (!msg) return;
+      // eslint-disable-next-line no-console
+      console.error(`[ffmpeg:${sessionId}] ${msg}`);
+    });
+    if (ffmpegDebug) {
+      proc.stdout.on('data', (chunk: Buffer) => {
+        const msg = chunk.toString().trim();
+        if (!msg) return;
+        // eslint-disable-next-line no-console
+        console.log(`[ffmpeg:${sessionId}] ${msg}`);
+      });
+    }
 
     try {
       await Promise.race([
@@ -108,10 +146,12 @@ export class RecordingJobsService {
       proc,
     });
 
-    proc.once('exit', () => {
+    proc.once('exit', (code, signal) => {
       // If ffmpeg exits unexpectedly, drop the session.
       const s = this.sessions.get(sessionId);
       if (s && s.proc === proc) this.sessions.delete(sessionId);
+      // eslint-disable-next-line no-console
+      console.error(`[ffmpeg:${sessionId}] exited with code=${code ?? 'null'} signal=${signal ?? 'null'}`);
     });
 
     return { sessionId, startedAt: startedAt.toISOString() };

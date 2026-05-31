@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, isValidObjectId } from 'mongoose';
 import { Camera, CameraDocument, CameraStatus } from '../schemas/camera.schema';
 
 export type CameraRecord = {
@@ -83,6 +83,7 @@ export class CamerasService {
   }
 
   async getForUser(userId: string, id: string): Promise<CameraRecord | null> {
+    if (!isValidObjectId(id)) return null;
     const camera = await this.cameraModel.findOne({ _id: id, userId }).lean().exec();
     return camera ? this.toRecord(camera) : null;
   }

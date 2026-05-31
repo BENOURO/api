@@ -2,6 +2,8 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Subscription, SubscriptionDocument, SubscriptionMemberRole } from '../schemas/subscription.schema';
+import { UsersService } from '../../users/services/users.service';
+import { Role } from '../../common/enums/role.enum';
 
 export type StripeSubscriptionPatch = {
   stripeCustomerId?: string;
@@ -21,6 +23,7 @@ export class SubscriptionsService {
   constructor(
     @InjectModel(Subscription.name)
     private readonly subscriptionModel: Model<SubscriptionDocument>,
+    private readonly usersService: UsersService,
   ) {}
 
   findByStripeSubscriptionId(stripeSubscriptionId: string): Promise<SubscriptionDocument | null> {
@@ -34,18 +37,27 @@ export class SubscriptionsService {
       .exec();
   }
 
+  findLatestByMemberEmail(email: string): Promise<SubscriptionDocument | null> {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized) return Promise.resolve(null);
+
+    return this.subscriptionModel
+      .findOne({ members: { $elemMatch: { email: normalized, isActive: true } } })
+      .sort({ createdAt: -1 })
+      .exec();
+  }
+
   async addMemberForUser(
     userId: string,
-    input: { fullName: string; email: string; role: SubscriptionMemberRole },
+    input: { email: string },
   ): Promise<SubscriptionDocument> {
     const subscription = await this.findLatestByUserId(userId);
     if (!subscription) {
       throw new BadRequestException('No subscription found for user');
     }
 
-    const fullName = input.fullName.trim();
     const email = input.email.trim().toLowerCase();
-    if (!fullName || !email) {
+    if (!email) {
       throw new BadRequestException('Invalid member input');
     }
 
@@ -54,16 +66,31 @@ export class SubscriptionsService {
       throw new BadRequestException('Member already exists');
     }
 
+    const existingUser = await this.usersService.findByEmail(email);
+    const fullName = (() => {
+      if (existingUser) {
+        const composed = `${existingUser.firstName ?? ''} ${existingUser.lastName ?? ''}`.trim();
+        if (composed) return composed;
+      }
+      const local = email.split('@')[0] ?? '';
+      const normalized = local.replace(/[._-]+/g, ' ').trim();
+      return normalized || 'Member';
+    })();
+
     subscription.members = subscription.members ?? [];
     subscription.members.push({
       fullName,
       email,
-      role: input.role,
+      role: 'guest',
       isActive: true,
       addedAt: new Date(),
     } as any);
 
-    return subscription.save();
+    const saved = await subscription.save();
+
+    await this.usersService.updateRoleByEmail(email, Role.Member);
+
+    return saved;
   }
 
   async removeMemberForUser(userId: string, emailInput: string): Promise<SubscriptionDocument> {

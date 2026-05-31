@@ -30,4 +30,15 @@ export class BillingController {
 
     return this.billingService.syncCheckoutSession(userId, dto.sessionId);
   }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('cancel-subscription')
+  async cancelSubscription(@Req() req: Request) {
+    const userId = (req.user as { id?: string } | undefined)?.id;
+    if (!userId) {
+      throw new UnauthorizedException();
+    }
+
+    return this.billingService.cancelSubscription(userId);
+  }
 }

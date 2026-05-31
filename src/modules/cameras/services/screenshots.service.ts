@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { isAbsolute, relative, resolve } from 'path';
 import { Screenshot, ScreenshotDocument } from '../schemas/screenshot.schema';
+import { resolveUploadsDir } from '../../../common/utils/uploads-dir';
 
 export type ScreenshotRecord = {
   id: string;
@@ -29,7 +30,7 @@ type NewScreenshotInput = {
 };
 
 function screenshotsRootDir(): string {
-  return resolve(process.cwd(), 'uploads', 'screenshots');
+  return resolveUploadsDir('screenshots');
 }
 
 @Injectable()

@@ -14,6 +14,7 @@ import { mkdirSync } from 'fs';
 import { diskStorage } from 'multer';
 import { join, resolve } from 'path';
 import { ScreenshotsService } from '../services/screenshots.service';
+import { resolveUploadsDir } from '../../../common/utils/uploads-dir';
 
 type MulterUploadedFile = {
   path?: string;
@@ -28,7 +29,7 @@ function safeFilename(value: string): string {
 }
 
 function screenshotsRootDir(): string {
-  return resolve(process.cwd(), 'uploads', 'screenshots');
+  return resolveUploadsDir('screenshots');
 }
 
 @Controller('iot')

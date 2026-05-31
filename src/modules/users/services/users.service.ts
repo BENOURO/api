@@ -46,6 +46,26 @@ export class UsersService {
     return this.toSafeUser(saved);
   }
 
+  async updateRoleByEmail(email: string, role: Role): Promise<void> {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized) return;
+    const user = await this.findByEmail(normalized);
+    if (!user) return;
+    if (user.role === Role.Admin) return;
+    if (user.role === role) return;
+    user.role = role;
+    await user.save();
+  }
+
+  async ensureResidentRole(userId: string): Promise<void> {
+    const user = await this.findById(userId);
+    if (!user) return;
+    if (user.role === Role.Admin) return;
+    if (user.role === Role.Resident) return;
+    user.role = Role.Resident;
+    await user.save();
+  }
+
   async setBanned(userId: string, banned: boolean) {
     const user = await this.findById(userId);
     if (!user) throw new NotFoundException('User not found');

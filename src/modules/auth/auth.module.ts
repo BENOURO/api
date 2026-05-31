@@ -9,6 +9,8 @@ import { JwtStrategy } from './strategies/jwt.strategy';
 import { UsersModule } from '../users/users.module';
 import { Session, SessionSchema } from './schemas/session.schema';
 import { SessionsService } from './services/sessions.service';
+import { SubscriptionsModule } from '../subscriptions/subscriptions.module';
+import { JwtSubscriptionGuard } from './guards/jwt-subscription.guard';
 
 function getJwtSecret(configService: ConfigService): string {
   const secret = configService.get<string>('JWT_SECRET');
@@ -25,6 +27,7 @@ function getJwtSecret(configService: ConfigService): string {
 @Module({
   imports: [
     UsersModule,
+    SubscriptionsModule,
     MongooseModule.forFeature([{ name: Session.name, schema: SessionSchema }]),
     PassportModule,
     JwtModule.registerAsync({
@@ -37,7 +40,7 @@ function getJwtSecret(configService: ConfigService): string {
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, SessionsService, JwtStrategy],
-  exports: [SessionsService, JwtModule],
+  providers: [AuthService, SessionsService, JwtStrategy, JwtSubscriptionGuard],
+  exports: [SessionsService, JwtModule, JwtSubscriptionGuard, UsersModule, SubscriptionsModule],
 })
 export class AuthModule {}

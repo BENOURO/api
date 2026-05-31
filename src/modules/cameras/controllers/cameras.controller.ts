@@ -7,21 +7,27 @@ import {
   Patch,
   Post,
   Req,
+  Res,
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-import type { Request } from 'express';
-import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import type { Request, Response } from 'express';
+import { isValidObjectId } from 'mongoose';
+import { JwtSubscriptionGuard } from '../../auth/guards/jwt-subscription.guard';
 import { CreateCameraDto } from '../dto/create-camera.dto';
 import { UpdateCameraDto } from '../dto/update-camera.dto';
 import { CamerasService } from '../services/cameras.service';
+import { MjpegRelayService } from '../services/mjpeg-relay.service';
 
 type AuthedRequest = Request & { user?: { id?: string } };
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtSubscriptionGuard)
 @Controller('cameras')
 export class CamerasController {
-  constructor(private readonly camerasService: CamerasService) {}
+  constructor(
+    private readonly camerasService: CamerasService,
+    private readonly relayService: MjpegRelayService,
+  ) {}
 
   private getUserId(req: AuthedRequest): string {
     const userId = req.user?.id;
@@ -47,5 +53,15 @@ export class CamerasController {
     const updated = await this.camerasService.updateForUser(userId, id, dto);
     if (!updated) throw new NotFoundException();
     return updated;
+  }
+
+  @Get(':id/stream')
+  async stream(@Req() req: AuthedRequest, @Param('id') id: string, @Res() res: Response) {
+    const userId = this.getUserId(req);
+
+    const camera = isValidObjectId(id) ? await this.camerasService.getForUser(userId, id) : null;
+    const streamUrl = (camera?.streamUrl ?? '').trim() || (process.env.ESP32_STREAM_URL ?? '').trim();
+    if (!streamUrl) throw new NotFoundException('Camera streamUrl is not configured');
+    this.relayService.attach(streamUrl, res);
   }
 }

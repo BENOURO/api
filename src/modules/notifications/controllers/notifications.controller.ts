@@ -11,12 +11,12 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
-import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { JwtSubscriptionGuard } from '../../auth/guards/jwt-subscription.guard';
 import { NotificationsService } from '../services/notifications.service';
 
 type AuthedRequest = Request & { user?: { id?: string } };
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtSubscriptionGuard)
 @Controller('notifications')
 export class NotificationsController {
   constructor(

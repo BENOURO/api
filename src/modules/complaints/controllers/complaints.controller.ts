@@ -1,10 +1,10 @@
 import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
-import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { JwtSubscriptionGuard } from '../../auth/guards/jwt-subscription.guard';
 import { CreateComplaintDto } from '../dto/create-complaint.dto';
 import { ComplaintsService } from '../services/complaints.service';
 
 @Controller('complaints')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtSubscriptionGuard)
 export class ComplaintsController {
   constructor(private readonly complaintsService: ComplaintsService) {}
 

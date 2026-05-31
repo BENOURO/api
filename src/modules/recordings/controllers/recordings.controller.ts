@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import type { Response } from 'express';
-import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { JwtSubscriptionGuard } from '../../auth/guards/jwt-subscription.guard';
 import { CreateRecordingDto } from '../dto/create-recording.dto';
 import { StartRecordingDto } from '../dto/start-recording.dto';
 import { StopRecordingDto } from '../dto/stop-recording.dto';
@@ -23,7 +23,7 @@ import { RecordingJobsService } from '../services/recording-jobs.service';
 
 type AuthedRequest = Request & { user?: { id?: string } };
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtSubscriptionGuard)
 @Controller('recordings')
 export class RecordingsController {
   constructor(

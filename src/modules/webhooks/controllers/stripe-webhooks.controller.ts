@@ -130,6 +130,8 @@ export class StripeWebhooksController {
           currentPeriodEnd,
         });
 
+        await this.usersService.ensureResidentRole(userId);
+
         // Enforce a single Stripe subscription per user:
         // cancel any older subscriptions created for the same user.
         if (customerId && subscriptionId) {
@@ -197,6 +199,8 @@ export class StripeWebhooksController {
             currentPeriodEnd,
             cancelAtPeriodEnd,
           });
+
+          await this.usersService.ensureResidentRole(userIdFromMetadata);
         } else {
           await this.subscriptionsService.updateByStripeSubscriptionId(subscription.id, {
             status,

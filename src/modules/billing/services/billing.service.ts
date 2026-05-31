@@ -1,9 +1,10 @@
-import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Stripe from 'stripe';
 import { UsersService } from '../../users/services/users.service';
 import type { PlanId } from '../dto/create-checkout-session.dto';
 import { SubscriptionsService } from '../../subscriptions/services/subscriptions.service';
+import { Role } from '../../common/enums/role.enum';
 
 @Injectable()
 export class BillingService {
@@ -12,6 +13,37 @@ export class BillingService {
     private readonly usersService: UsersService,
     private readonly subscriptionsService: SubscriptionsService,
   ) {}
+
+  private async resolveBillingUserId(actorUserId: string): Promise<{ actor: any; billingUserId: string }> {
+    if (!actorUserId) {
+      throw new UnauthorizedException();
+    }
+
+    const actor = await this.usersService.findById(actorUserId);
+    if (!actor) {
+      throw new UnauthorizedException();
+    }
+
+    const ownSub = await this.subscriptionsService.findLatestByUserId(actorUserId);
+    const ownPlanId = typeof ownSub?.planId === 'string' ? ownSub.planId.trim() : '';
+    if (ownPlanId) {
+      return { actor, billingUserId: actorUserId };
+    }
+
+    const legacyPlanId = typeof (actor as any)?.currentPlanId === 'string' ? String((actor as any).currentPlanId).trim() : '';
+    if (legacyPlanId) {
+      return { actor, billingUserId: actorUserId };
+    }
+
+    if (actor.email) {
+      const memberSub = await this.subscriptionsService.findLatestByMemberEmail(actor.email);
+      if (memberSub) {
+        throw new ForbiddenException('Only the subscription owner can change the plan');
+      }
+    }
+
+    return { actor, billingUserId: actorUserId };
+  }
 
   private getStripeClient(): Stripe {
     const secretKey = this.configService.get<string>('STRIPE_SECRET_KEY');
@@ -61,11 +93,9 @@ export class BillingService {
   }
 
   async createSubscriptionCheckoutSession(userId: string, planId: PlanId): Promise<{ url: string }> {
-    if (!userId) {
-      throw new UnauthorizedException();
-    }
+    const { billingUserId } = await this.resolveBillingUserId(userId);
 
-    const user = await this.usersService.findById(userId);
+    const user = await this.usersService.findById(billingUserId);
     if (!user) {
       throw new UnauthorizedException();
     }
@@ -80,11 +110,11 @@ export class BillingService {
       const customer = await stripe.customers.create({
         email: user.email,
         name: `${user.firstName} ${user.lastName}`.trim(),
-        metadata: { userId },
+        metadata: { userId: billingUserId },
       });
       customerId = customer.id;
 
-      await this.usersService.updateStripeBilling(userId, {
+      await this.usersService.updateStripeBilling(billingUserId, {
         stripeCustomerId: customerId,
       });
     }
@@ -95,14 +125,14 @@ export class BillingService {
       line_items: [{ price: priceId, quantity: 1 }],
       success_url: `${clientUrl}/dashboard/subscription?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${clientUrl}/dashboard/subscription?checkout=cancel`,
-      client_reference_id: userId,
+      client_reference_id: billingUserId,
       metadata: {
-        userId,
+        userId: billingUserId,
         planId,
       },
       subscription_data: {
         metadata: {
-          userId,
+          userId: billingUserId,
           planId,
         },
       },
@@ -122,6 +152,8 @@ export class BillingService {
       throw new BadRequestException('Missing sessionId');
     }
 
+    const { billingUserId } = await this.resolveBillingUserId(userId);
+
     const stripe = this.getStripeClient();
 
     const session = (await stripe.checkout.sessions.retrieve(normalizedSessionId)) as Stripe.Checkout.Session;
@@ -132,10 +164,10 @@ export class BillingService {
 
     const sessionUserId = session.metadata?.['userId'];
     const clientRef = typeof session.client_reference_id === 'string' ? session.client_reference_id : undefined;
-    if (sessionUserId && sessionUserId !== userId) {
+    if (sessionUserId && sessionUserId !== billingUserId) {
       throw new UnauthorizedException();
     }
-    if (!sessionUserId && clientRef && clientRef !== userId) {
+    if (!sessionUserId && clientRef && clientRef !== billingUserId) {
       throw new UnauthorizedException();
     }
 
@@ -174,7 +206,7 @@ export class BillingService {
       (typeof planIdFromSub === 'string' && planIdFromSub ? planIdFromSub : undefined) ??
       inferredPlanId;
 
-    await this.subscriptionsService.upsertByStripeSubscriptionId(subscriptionId, userId, {
+    await this.subscriptionsService.upsertByStripeSubscriptionId(subscriptionId, billingUserId, {
       stripeCustomerId: customerId ?? undefined,
       status,
       planId,
@@ -187,7 +219,7 @@ export class BillingService {
       cancelAtPeriodEnd,
     });
 
-    await this.usersService.updateStripeBilling(userId, {
+    await this.usersService.updateStripeBilling(billingUserId, {
       stripeCustomerId: customerId ?? undefined,
       stripeSubscriptionId: subscriptionId,
       subscriptionStatus: status,
@@ -195,12 +227,14 @@ export class BillingService {
       currentPeriodEnd,
     });
 
+    await this.usersService.ensureResidentRole(billingUserId);
+
     // Enforce a single Stripe subscription per user.
     // Safe to do here because this method runs after a successful Checkout.
     if (customerId) {
       try {
         const list = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 100 });
-        const userIdStr = String(userId);
+        const userIdStr = String(billingUserId);
 
         for (const s of list.data ?? []) {
           if (!s?.id || s.id === subscriptionId) continue;
@@ -232,5 +266,86 @@ export class BillingService {
     }
 
     return { synced: true };
+  }
+
+  async cancelSubscription(userId: string): Promise<{ canceled: boolean }> {
+    const { actor, billingUserId } = await this.resolveBillingUserId(userId);
+
+    if (actor.role === Role.Member) {
+      throw new ForbiddenException('Only the subscription owner can cancel the plan');
+    }
+
+    const subscription = await this.subscriptionsService.findLatestByUserId(billingUserId);
+
+    const stripe = this.getStripeClient();
+
+    const tryCancel = async (id: string): Promise<Stripe.Subscription | null> => {
+      try {
+        return (await stripe.subscriptions.cancel(id)) as unknown as Stripe.Subscription;
+      } catch (err: any) {
+        if (err?.code === 'resource_missing') return null;
+        throw err;
+      }
+    };
+
+    let canceled: Stripe.Subscription | null = null;
+    const directId = subscription?.stripeSubscriptionId ?? (actor as any)?.stripeSubscriptionId;
+    if (directId) {
+      canceled = await tryCancel(directId);
+    }
+
+    if (!canceled) {
+      const customerId = subscription?.stripeCustomerId ?? actor?.stripeCustomerId;
+      if (customerId) {
+        const list = await stripe.subscriptions.list({ customer: customerId, status: 'all', limit: 10 });
+        const candidate = (list.data ?? []).find(
+          (s) => s?.id && s.status !== 'canceled' && s.status !== 'incomplete_expired',
+        );
+        if (candidate?.id) {
+          canceled = await tryCancel(candidate.id);
+          if (canceled && subscription && subscription.stripeSubscriptionId !== candidate.id) {
+            subscription.stripeSubscriptionId = candidate.id as any;
+          }
+        }
+      }
+    }
+
+    if (!canceled) {
+      throw new BadRequestException('Stripe subscription not found');
+    }
+
+    const status = canceled.status;
+    const anySub = canceled as any;
+    const unix = anySub?.current_period_end;
+    const currentPeriodEnd = typeof unix === 'number' ? new Date(unix * 1000) : undefined;
+    const cancelAtPeriodEnd = typeof anySub?.cancel_at_period_end === 'boolean' ? anySub.cancel_at_period_end : undefined;
+
+    if (subscription) {
+      subscription.status = status;
+      if (currentPeriodEnd) subscription.currentPeriodEnd = currentPeriodEnd;
+      if (cancelAtPeriodEnd !== undefined) subscription.cancelAtPeriodEnd = cancelAtPeriodEnd;
+      if (Array.isArray(subscription.members)) {
+        for (const member of subscription.members) {
+          member.isActive = false;
+        }
+      }
+
+      await subscription.save();
+    }
+
+    await this.usersService.updateStripeBilling(billingUserId, {
+      stripeSubscriptionId: canceled.id,
+      subscriptionStatus: status,
+      currentPeriodEnd,
+    });
+
+    const memberEmails = (subscription?.members ?? [])
+      .map((m) => (m?.email ?? '').trim().toLowerCase())
+      .filter(Boolean);
+    if (memberEmails.length) {
+      await Promise.all(memberEmails.map((email) => this.usersService.updateRoleByEmail(email, Role.Resident)));
+    }
+
+    return { canceled: true };
   }
 }

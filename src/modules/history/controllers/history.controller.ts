@@ -1,11 +1,11 @@
 import { Controller, Get, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
-import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { JwtSubscriptionGuard } from '../../auth/guards/jwt-subscription.guard';
 import { HistoryService } from '../services/history.service';
 
 type AuthedRequest = Request & { user?: { id?: string } };
 
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtSubscriptionGuard)
 @Controller('history')
 export class HistoryController {
   constructor(private readonly historyService: HistoryService) {}

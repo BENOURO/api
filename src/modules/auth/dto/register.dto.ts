@@ -20,6 +20,6 @@ export class RegisterDto {
   password: string;
 
   @IsOptional()
-  @IsEnum(Role, { message: 'Role must be admin or resident' })
+  @IsEnum(Role, { message: 'Role must be admin, resident, or member' })
   role?: Role;
 }

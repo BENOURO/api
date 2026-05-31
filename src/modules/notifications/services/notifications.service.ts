@@ -173,6 +173,25 @@ export class NotificationsService {
       urgent?: boolean;
     },
   ): Promise<NotificationRecord> {
+    const dedupeWindowMs = (() => {
+      const raw = process.env.NOTIFICATIONS_DEDUPE_WINDOW_MS;
+      const parsed = raw ? Number(raw) : NaN;
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 2 * 60_000;
+    })();
+
+    if (input.type === 'alerts' || input.type === 'security') {
+      const since = new Date(Date.now() - dedupeWindowMs);
+      const existing = await this.notificationModel
+        .findOne({ userId, type: input.type, title: input.title.trim(), createdAt: { $gte: since } })
+        .sort({ createdAt: -1 })
+        .lean()
+        .exec();
+
+      if (existing) {
+        return this.toRecord(existing);
+      }
+    }
+
     const created = await this.notificationModel.create({
       userId,
       type: input.type,
