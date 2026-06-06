@@ -84,7 +84,7 @@ export class UsersService {
     lastName: string,
     email: string,
     passwordHash: string,
-    role: Role = Role.Resident,
+    role: Role = Role.Member,
   ) {
     const exists = await this.findByEmail(email);
     if (exists) {

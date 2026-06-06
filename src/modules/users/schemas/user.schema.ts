@@ -21,7 +21,7 @@ export class User {
   @Prop({ required: true })
   passwordHash: string;
 
-  @Prop({ type: String, enum: Role, default: Role.Resident })
+  @Prop({ type: String, enum: Role, default: Role.Member })
   role: Role;
 
   @Prop({ type: Boolean, default: false })

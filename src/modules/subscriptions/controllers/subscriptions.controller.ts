@@ -28,6 +28,7 @@ type SubscriptionMeRecord = {
   priceIntervalCount?: number;
   currentPeriodEnd?: string;
   cancelAtPeriodEnd?: boolean;
+  createdAt?: string;
   members: SubscriptionMemberRecord[];
 };
 
@@ -54,6 +55,7 @@ function toMeRecord(sub: any, isOwner: boolean): SubscriptionMeRecord {
     priceIntervalCount: typeof sub?.priceIntervalCount === 'number' ? sub.priceIntervalCount : undefined,
     currentPeriodEnd: sub?.currentPeriodEnd instanceof Date ? sub.currentPeriodEnd.toISOString() : undefined,
     cancelAtPeriodEnd: typeof sub?.cancelAtPeriodEnd === 'boolean' ? sub.cancelAtPeriodEnd : undefined,
+    createdAt: sub?.createdAt instanceof Date ? sub.createdAt.toISOString() : undefined,
     members: rawMembers.map(toMemberRecord),
   };
 }
@@ -112,6 +114,7 @@ export class SubscriptionsController {
         status,
         planId: planId.trim(),
         currentPeriodEnd,
+        createdAt: (user as any)?.createdAt instanceof Date ? (user as any).createdAt.toISOString() : undefined,
         members: [],
       },
     };

@@ -51,9 +51,26 @@ export class SubscriptionsService {
     userId: string,
     input: { email: string },
   ): Promise<SubscriptionDocument> {
-    const subscription = await this.findLatestByUserId(userId);
+    let subscription = await this.findLatestByUserId(userId);
     if (!subscription) {
-      throw new BadRequestException('No subscription found for user');
+      const owner = await this.usersService.findById(userId);
+      if (!owner) {
+        throw new BadRequestException('No user found for owner');
+      }
+
+      const legacyPlanId = typeof (owner as any)?.currentPlanId === 'string' ? String((owner as any).currentPlanId).trim() : '';
+      const legacyStatus = typeof (owner as any)?.subscriptionStatus === 'string' ? String((owner as any).subscriptionStatus).trim() : undefined;
+      const legacyPeriodEnd = (owner as any)?.currentPeriodEnd instanceof Date ? (owner as any).currentPeriodEnd : undefined;
+
+      const pendingId = `pending-${String(userId)}`;
+      subscription = await this.subscriptionModel.create({
+        userId: new Types.ObjectId(userId),
+        stripeSubscriptionId: pendingId,
+        status: legacyPlanId ? legacyStatus : 'pending',
+        planId: legacyPlanId || undefined,
+        currentPeriodEnd: legacyPlanId ? legacyPeriodEnd : undefined,
+        members: [],
+      });
     }
 
     const email = input.email.trim().toLowerCase();
@@ -123,8 +140,7 @@ export class SubscriptionsService {
     patch: StripeSubscriptionPatch,
   ): Promise<SubscriptionDocument> {
     const now = new Date();
-
-    return this.subscriptionModel
+    const updated = await this.subscriptionModel
       .findOneAndUpdate(
         { stripeSubscriptionId },
         {
@@ -141,6 +157,26 @@ export class SubscriptionsService {
         { upsert: true, returnDocument: 'after' },
       )
       .exec();
+
+    const pendingId = `pending-${String(userId)}`;
+    const pending = await this.subscriptionModel.findOne({ stripeSubscriptionId: pendingId }).exec();
+    if (pending && Array.isArray(pending.members) && pending.members.length) {
+      const existingEmails = new Set(
+        (updated.members ?? []).map((m) => String((m as any)?.email ?? '').trim().toLowerCase()).filter(Boolean),
+      );
+
+      for (const member of pending.members) {
+        const email = String((member as any)?.email ?? '').trim().toLowerCase();
+        if (!email || existingEmails.has(email)) continue;
+        (updated.members ??= []).push(member as any);
+        existingEmails.add(email);
+      }
+
+      await updated.save();
+      await this.subscriptionModel.deleteOne({ _id: pending._id }).exec();
+    }
+
+    return updated;
   }
 
   async updateByStripeSubscriptionId(

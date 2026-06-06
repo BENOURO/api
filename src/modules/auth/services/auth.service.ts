@@ -10,6 +10,7 @@ import { LoginDto } from '../dto/login.dto';
 import { SessionsService, SessionMeta } from './sessions.service';
 import { UpdateProfileDto } from '../dto/update-profile.dto';
 import { ChangePasswordDto } from '../dto/change-password.dto';
+import { Role } from '../../common/enums/role.enum';
 
 const SALT_ROUNDS = 10;
 
@@ -45,7 +46,7 @@ export class AuthService {
       dto.lastName,
       dto.email,
       passwordHash,
-      dto.role,
+      Role.Member,
     );
     const session = await this.sessionsService.createSession(user.id, meta);
     const token = this.signToken(user.id, user.email, session.id);
